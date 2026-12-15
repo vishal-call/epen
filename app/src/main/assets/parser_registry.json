@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "upiApps": [
+    {
+      "packageName": "com.phonepe.app",
+      "appName": "PhonePe",
+      "rules": [
+        {
+          "type": "DEBIT",
+          "pattern": "(?i)(?:paid|sent)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+to\\s+(.+?)(?:\\s+(?:from|via|using|upi|ref)|\\.|$)"
+        },
+        {
+          "type": "CREDIT",
+          "pattern": "(?i)(?:received|credited)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+from\\s+(.+?)(?:\\s+(?:in|to|via|upi|ref)|\\.|$)"
+        }
+      ]
+    },
+    {
+      "packageName": "com.google.android.apps.nbu.paisa.user",
+      "appName": "Google Pay",
+      "rules": [
+        {
+          "type": "DEBIT",
+          "pattern": "(?i)(?:paid|sent)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+to\\s+(.+?)(?:\\s+(?:using|via|upi|on)|\\.|$)"
+        },
+        {
+          "type": "DEBIT",
+          "pattern": "(?i)you\\s+paid\\s+(.+?)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)",
+          "payeeGroup": 1,
+          "amountGroup": 2
+        },
+        {
+          "type": "CREDIT",
+          "pattern": "(?i)(?:received|paid you)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)(?:\\s+from\\s+(.+?))?(?:\\.|$)"
+        }
+      ]
+    },
+    {
+      "packageName": "net.one97.paytm",
+      "appName": "Paytm",
+      "rules": [
+        {
+          "type": "DEBIT",
+          "pattern": "(?i)(?:paid|sent)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+to\\s+(.+?)(?:\\s+(?:from|via|using|on)|\\.|$)"
+        },
+        {
+          "type": "CREDIT",
+          "pattern": "(?i)(?:received)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+from\\s+(.+?)(?:\\s+(?:in|on|via)|\\.|$)"
+        }
+      ]
+    },
+    {
+      "packageName": "in.org.npci.upiapp",
+      "appName": "BHIM",
+      "rules": [
+        {
+          "type": "DEBIT",
+          "pattern": "(?i)(?:paid|sent|debited)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+to\\s+(.+?)(?:\\s+(?:via|using|on|ref)|\\.|$)"
+        },
+        {
+          "type": "CREDIT",
+          "pattern": "(?i)(?:received|credited)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+from\\s+(.+?)(?:\\s+(?:via|on|ref)|\\.|$)"
+        }
+      ]
+    },
+    {
+      "packageName": "com.dreamplug.androidapp",
+      "appName": "CRED",
+      "rules": [
+        {
+          "type": "DEBIT",
+          "pattern": "(?i)(?:paid|sent)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+to\\s+(.+?)(?:\\s+(?:via|using|on)|\\.|$)"
+        },
+        {
+          "type": "CREDIT",
+          "pattern": "(?i)(?:received)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+from\\s+(.+?)(?:\\s+(?:via|on)|\\.|$)"
+        }
+      ]
+    },
+    {
+      "packageName": "in.amazon.mShop.android.shopping",
+      "appName": "Amazon Pay",
+      "rules": [
+        {
+          "type": "DEBIT",
+          "pattern": "(?i)(?:paid|sent)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+to\\s+(.+?)(?:\\s+(?:via|using|on)|\\.|$)"
+        },
+        {
+          "type": "CREDIT",
+          "pattern": "(?i)(?:received)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+from\\s+(.+?)(?:\\s+(?:via|on)|\\.|$)"
+        }
+      ]
+    },
+    {
+      "packageName": "money.super.payments",
+      "appName": "Super.money",
+      "rules": [
+        {
+          "type": "DEBIT",
+          "pattern": "(?i)(?:paid|sent)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+to\\s+(.+?)(?:\\s+(?:via|using|on)|\\.|$)"
+        },
+        {
+          "type": "CREDIT",
+          "pattern": "(?i)(?:received)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+from\\s+(.+?)(?:\\s+(?:via|on)|\\.|$)"
+        }
+      ]
+    },
+    {
+      "packageName": "com.naviapp",
+      "appName": "Navi",
+      "rules": [
+        {
+          "type": "DEBIT",
+          "pattern": "(?i)(?:paid|sent)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+to\\s+(.+?)(?:\\s+(?:via|using|on)|\\.|$)"
+        },
+        {
+          "type": "CREDIT",
+          "pattern": "(?i)(?:received)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+from\\s+(.+?)(?:\\s+(?:via|on)|\\.|$)"
+        }
+      ]
+    },
+    {
+      "packageName": "com.whatsapp",
+      "appName": "WhatsApp Pay",
+      "rules": [
+        {
+          "type": "DEBIT",
+          "pattern": "(?i)(?:you\\s+paid|paid|sent)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+to\\s+(.+?)(?:\\s+(?:via|using|on)|\\.|$)"
+        },
+        {
+          "type": "CREDIT",
+          "pattern": "(?i)(?:received|paid you)\\s+(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s+from\\s+(.+?)(?:\\s+(?:via|on)|\\.|$)"
+        }
+      ]
+    }
+  ],
+  "bankSms": {
+    "debitKeywords": ["debited", "spent", "paid", "withdrawn", "sent", "dr"],
+    "creditKeywords": ["credited", "received", "deposited", "refund", "reversed", "cr"],
+    "creditCardKeywords": ["credit card", "rupay credit", "cc ending", "card ending", "card xx"],
+    "ignoreKeywords": ["minimum due", "min due", "total due", "statement", "credit limit", "available limit", "cashback up to", "offer", "otp", "one time password", "has requested", "collect request", "e-mandate", "auto-debit alert", "upcoming emi"],
+    "amountPattern": "(?i)(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)",
+    "accountLast4Pattern": "(?i)(?:a/c|acct|account|card)\\s*(?:no\\.?|ending|xx+|x+|\\*+)?\\s*(\\d{4})",
+    "upiRefPattern": "(?i)(?:upi\\s*ref(?:\\s*no)?|utr|rrn|ref\\s*no|ref\\s*id)[:\\s#-]*(\\d{12})",
+    "balancePattern": "(?i)(?:avl\\.?\\s*bal(?:ance)?|avail\\.?\\s*bal|bal(?:ance)?)[:\\s]*(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)",
+    "vpaPattern": "([a-zA-Z0-9.\\-_]+@[a-zA-Z0-9]+)"
+  },
+  "merchantKeywords": {
+    "zomato": "food",
+    "swiggy": "food",
+    "starbucks": "food",
+    "chai": "food",
+    "cafe": "food",
+    "restaurant": "food",
+    "blinkit": "groceries",
+    "zepto": "groceries",
+    "bigbasket": "groceries",
+    "dmart": "groceries",
+    "instamart": "groceries",
+    "irctc": "travel",
+    "uber": "travel",
+    "ola": "travel",
+    "rapido": "travel",
+    "metro": "travel",
+    "hpcl": "travel",
+    "bpcl": "travel",
+    "iocl": "travel",
+    "petrol": "travel",
+    "apollo": "health",
+    "pharmeasy": "health",
+    "1mg": "health",
+    "medplus": "health",
+    "pharmacy": "health",
+    "hospital": "health",
+    "amazon": "shopping",
+    "flipkart": "shopping",
+    "myntra": "shopping",
+    "ajio": "shopping",
+    "netflix": "entertainment",
+    "spotify": "entertainment",
+    "hotstar": "entertainment",
+    "bookmyshow": "entertainment",
+    "airtel": "bills",
+    "jio": "bills",
+    "bescom": "bills",
+    "electricity": "bills"
+  }
+}

@@ -1,0 +1,4 @@
+-keep class net.zetetic.database.sqlcipher.** { *; }
+-keep class kotlinx.serialization.** { *; }
+-keep class com.epen.tracker.capture.*Config { *; }
+-keepclassmembers class com.epen.tracker.capture.*Config { *; }

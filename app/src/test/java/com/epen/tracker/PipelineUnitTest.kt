@@ -7,6 +7,7 @@ import com.epen.tracker.data.db.TimestampAmountRow
 import com.epen.tracker.data.db.TransactionEntity
 import com.epen.tracker.domain.Cadence
 import com.epen.tracker.domain.InstrumentType
+import com.epen.tracker.domain.SignalChannel
 import com.epen.tracker.domain.TransactionType
 import com.epen.tracker.pipeline.ChipRanker
 import com.epen.tracker.pipeline.EmiReminderManager
@@ -16,6 +17,7 @@ import com.epen.tracker.pipeline.RecurringPatternDetector
 import com.epen.tracker.pipeline.SplitReconciliationManager
 import com.epen.tracker.sync.BackupAndExportManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -305,6 +307,89 @@ class PipelineUnitTest {
             BackupAndExportManager.unpackPortableBackup(packed, "wrong-pass")
         }.isFailure
         assertTrue(wrongPwFailed)
+    }
+
+    @Test
+    fun `accessibility screen reader parses completed UPI screens and rejects checkout or failed screens`() {
+        val phonepeSuccess = com.epen.tracker.capture.UpiAccessibilityService.parseScreenLines(
+            packageName = "com.phonepe.app",
+            rawLines = listOf(
+                "Transaction Successful",
+                "16 Dec 2026 at 09:42 PM",
+                "Paid to",
+                "Sri Lakshmi Traders",
+                "srilakshmi@ybl",
+                "₹145.00",
+                "UTR: 435189012345",
+                "Done"
+            )
+        )
+        assertNotNull(phonepeSuccess)
+        assertEquals(SignalChannel.SCREEN_READER, phonepeSuccess?.channel)
+        assertEquals("PhonePe", phonepeSuccess?.sourceApp)
+        assertEquals(14500L, phonepeSuccess?.amountPaise)
+        assertEquals("Sri Lakshmi Traders", phonepeSuccess?.rawPayee)
+        assertEquals("srilakshmi@ybl", phonepeSuccess?.vpa)
+        assertEquals("435189012345", phonepeSuccess?.upiRefId)
+
+        val gpaySuccess = com.epen.tracker.capture.UpiAccessibilityService.parseScreenLines(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            rawLines = listOf(
+                "You paid ₹400",
+                "To Rahul Sharma",
+                "rahul@okicici",
+                "Completed",
+                "UPI transaction ID 612345678901",
+                "Pay again"
+            )
+        )
+        assertNotNull(gpaySuccess)
+        assertEquals("GPay", gpaySuccess?.sourceApp)
+        assertEquals(40000L, gpaySuccess?.amountPaise)
+        assertEquals("Rahul Sharma", gpaySuccess?.rawPayee)
+        assertEquals("612345678901", gpaySuccess?.upiRefId)
+
+        val paytmSuccess = com.epen.tracker.capture.UpiAccessibilityService.parseScreenLines(
+            packageName = "net.one97.paytm",
+            rawLines = listOf(
+                "Paid Successfully",
+                "₹1,250.50",
+                "To",
+                "Metro Rail",
+                "UPI Ref No 712345678902"
+            )
+        )
+        assertNotNull(paytmSuccess)
+        assertEquals("Paytm", paytmSuccess?.sourceApp)
+        assertEquals(125050L, paytmSuccess?.amountPaise)
+        assertEquals("Metro Rail", paytmSuccess?.rawPayee)
+        assertEquals("712345678902", paytmSuccess?.upiRefId)
+
+        // Reject checkout / PIN / failed / pending screens
+        assertNull(
+            com.epen.tracker.capture.UpiAccessibilityService.parseScreenLines(
+                packageName = "com.phonepe.app",
+                rawLines = listOf("Enter 6-digit UPI PIN", "Paying ₹145.00 to Sri Lakshmi Traders", "Confirm payment")
+            )
+        )
+        assertNull(
+            com.epen.tracker.capture.UpiAccessibilityService.parseScreenLines(
+                packageName = "com.google.android.apps.nbu.paisa.user",
+                rawLines = listOf("Proceed to pay", "₹400", "To Rahul Sharma", "Select bank account")
+            )
+        )
+        assertNull(
+            com.epen.tracker.capture.UpiAccessibilityService.parseScreenLines(
+                packageName = "net.one97.paytm",
+                rawLines = listOf("Payment Failed", "₹1,250.50", "To Metro Rail")
+            )
+        )
+        assertNull(
+            com.epen.tracker.capture.UpiAccessibilityService.parseScreenLines(
+                packageName = "com.phonepe.app",
+                rawLines = listOf("Payment Pending", "₹145.00", "Paid to Sri Lakshmi Traders")
+            )
+        )
     }
 
     private inline fun <reified T> throwOnCall(): T =

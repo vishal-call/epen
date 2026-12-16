@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -60,11 +61,13 @@ fun AccountsAndSetupScreen(
     hasNotificationAccess: Boolean,
     hasOverlayAccess: Boolean,
     hasSmsAccess: Boolean,
+    hasAccessibilityAccess: Boolean,
     isBatteryUnrestricted: Boolean,
     smsCaptureEnabled: Boolean,
     onRequestNotification: () -> Unit,
     onRequestOverlay: () -> Unit,
     onRequestSms: () -> Unit,
+    onRequestAccessibility: () -> Unit,
     onRequestBattery: () -> Unit,
     onAddAccount: (label: String, bank: String, last4: String?, vpa: String?, instrument: InstrumentType) -> Unit,
     onDeleteAccount: (Long) -> Unit,
@@ -207,11 +210,12 @@ fun AccountsAndSetupScreen(
         }
 
         item {
-            val totalChecks = if (smsCaptureEnabled) 4 else 3
+            val totalChecks = if (smsCaptureEnabled) 5 else 3
             val activeChecks = listOfNotNull(
                 hasNotificationAccess,
                 hasOverlayAccess,
                 if (smsCaptureEnabled) hasSmsAccess else null,
+                if (smsCaptureEnabled) hasAccessibilityAccess else null,
                 isBatteryUnrestricted
             ).count { it }
             val allActive = activeChecks == totalChecks
@@ -266,6 +270,14 @@ fun AccountsAndSetupScreen(
                             subtitle = "Bank balance & UTR enrichment",
                             granted = hasSmsAccess,
                             onClick = onRequestSms
+                        )
+                        HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(horizontal = 14.dp))
+                        SetupChecklistRow(
+                            icon = Icons.Default.Visibility,
+                            title = "Screen Reader Fallback (Optional)",
+                            subtitle = "Capture even if notifications & SMS are OFF",
+                            granted = hasAccessibilityAccess,
+                            onClick = onRequestAccessibility
                         )
                     }
                     HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(horizontal = 14.dp))

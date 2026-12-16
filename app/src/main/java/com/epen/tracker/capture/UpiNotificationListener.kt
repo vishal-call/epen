@@ -11,7 +11,16 @@ import com.epen.tracker.EpenApp
 
 class UpiNotificationListener : NotificationListenerService() {
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        runCatching { activeNotifications?.forEach { processNotification(it) } }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        processNotification(sbn)
+    }
+
+    private fun processNotification(sbn: StatusBarNotification?) {
         val notification = sbn?.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 

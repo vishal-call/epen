@@ -21,7 +21,8 @@ enum class TransactionStatus {
 
 enum class SignalChannel {
     UPI_NOTIFICATION,
-    BANK_SMS
+    BANK_SMS,
+    SCREEN_READER
 }
 
 enum class SplitStatus {

@@ -319,6 +319,10 @@ private fun EpenRootScreen(container: AppContainer) {
         else ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) ==
             PackageManager.PERMISSION_GRANTED
     }
+    val hasAccessibilityAccess = remember(permissionRefreshTick) {
+        if (!BuildConfig.SMS_CAPTURE_ENABLED) false
+        else isAccessibilityServiceEnabled(context)
+    }
     val isBatteryUnrestricted = remember(permissionRefreshTick) {
         (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
             .isIgnoringBatteryOptimizations(context.packageName)
@@ -594,6 +598,7 @@ private fun EpenRootScreen(container: AppContainer) {
                 hasNotificationAccess = hasNotificationAccess,
                 hasOverlayAccess = hasOverlayAccess,
                 hasSmsAccess = hasSmsAccess,
+                hasAccessibilityAccess = hasAccessibilityAccess,
                 isBatteryUnrestricted = isBatteryUnrestricted,
                 smsCaptureEnabled = BuildConfig.SMS_CAPTURE_ENABLED,
                 onRequestNotification = {
@@ -626,6 +631,9 @@ private fun EpenRootScreen(container: AppContainer) {
                         }.toTypedArray()
                         smsPermissionsLauncher.launch(perms)
                     }
+                },
+                onRequestAccessibility = {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 },
                 onRequestBattery = {
                     if (isBatteryUnrestricted) {
@@ -2125,4 +2133,16 @@ private fun isNotificationServiceEnabled(context: Context): Boolean {
         ?: return false
     val cn = ComponentName(context, UpiNotificationListener::class.java).flattenToString()
     return flat.split(":").any { it.equals(cn, ignoreCase = true) }
+}
+
+private fun isAccessibilityServiceEnabled(context: Context): Boolean {
+    val enabled = Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+    if (!enabled) return false
+    val flat = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        ?: return false
+    val fullName = "${context.packageName}/com.epen.tracker.capture.UpiAccessibilityService"
+    val shortName = "${context.packageName}/.capture.UpiAccessibilityService"
+    return flat.split(":").any {
+        it.equals(fullName, ignoreCase = true) || it.equals(shortName, ignoreCase = true)
+    }
 }

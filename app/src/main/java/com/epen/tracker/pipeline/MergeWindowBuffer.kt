@@ -69,7 +69,7 @@ class MergeWindowBuffer(
 
     suspend fun submitAndAwait(signal: TransactionSignal, showOverlay: Boolean = true) {
         when (signal.channel) {
-            SignalChannel.UPI_NOTIFICATION -> handleNotification(signal, showOverlay)
+            SignalChannel.UPI_NOTIFICATION, SignalChannel.SCREEN_READER -> handleNotification(signal, showOverlay)
             SignalChannel.BANK_SMS -> handleSms(signal, showOverlay)
         }
     }
@@ -81,9 +81,21 @@ class MergeWindowBuffer(
             ?: "Unknown Payee"
 
         val txId = mutex.withLock {
-            // Guard against duplicate notification updates from the same UPI app
+            // Guard against duplicate notification / screen-reader updates from the same UPI app
             val existing = findExisting(signal)
             if (existing != null) {
+                if ((existing.upiRefId == null && signal.upiRefId != null) ||
+                    (existing.rawPayee.isNullOrBlank() && !signal.rawPayee.isNullOrBlank())
+                ) {
+                    transactionDao.update(
+                        existing.copy(
+                            upiRefId = existing.upiRefId ?: signal.upiRefId,
+                            rawPayee = existing.rawPayee?.takeIf { it.isNotBlank() } ?: signal.rawPayee,
+                            normalizedPayee = existing.normalizedPayee ?: normalizedKey,
+                            vpa = existing.vpa ?: signal.vpa
+                        )
+                    )
+                }
                 return
             }
 

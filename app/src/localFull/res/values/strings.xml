@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Optional offline fallback: reads completed UPI payment confirmation screens only inside supported UPI apps when both Bank SMS and UPI notifications are disabled. Never reads PIN pads, passwords, or messaging apps.</string>
+</resources>

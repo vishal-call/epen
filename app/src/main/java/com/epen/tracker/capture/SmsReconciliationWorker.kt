@@ -18,6 +18,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.epen.tracker.BuildConfig
 import com.epen.tracker.EpenApp
+import com.epen.tracker.R
 import com.epen.tracker.pipeline.EmiReminderManager
 import com.epen.tracker.ui.MainActivity
 import java.text.NumberFormat
@@ -97,7 +98,7 @@ class SmsReconciliationWorker(
             } else ""
 
             val notif = NotificationCompat.Builder(applicationContext, channelId)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_epen_notif)
                 .setContentTitle("$whenText: ${emi.name}")
                 .setContentText("${inr.format(emi.amountPaise / 100.0)}$balNote")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,8 +34,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,7 +72,7 @@ fun SwipeTriageScreen(
     categories: List<CategoryEntity>,
     rules: List<PayeeRuleEntity>,
     inr: NumberFormat,
-    onConfirmCategory: (TransactionEntity, CategoryEntity) -> Unit,
+    onConfirmCategory: (TransactionEntity, CategoryEntity, Boolean) -> Unit,
     onMarkSelfTransfer: (TransactionEntity) -> Unit,
     onToggleAutoSkip: (String, Boolean) -> Unit,
     onDeleteRule: (String) -> Unit,
@@ -91,13 +95,13 @@ fun SwipeTriageScreen(
             ) {
                 Column {
                     Text("Review", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("Tag unsorted payments & manage saved payees", color = CredMutedText, fontSize = 12.sp)
+                    Text("Tag unsorted payments & manage saved payees", color = Color(0xFFCBD5E1), fontSize = 12.sp)
                 }
                 if (pendingTransactions.isNotEmpty()) {
-                    Surface(color = CredMint.copy(alpha = 0.16f), shape = RoundedCornerShape(999.dp)) {
+                    Surface(color = Color(0xFF2563EB).copy(alpha = 0.28f), border = BorderStroke(1.dp, Color(0xFF60A5FA).copy(alpha = 0.5f)), shape = RoundedCornerShape(999.dp)) {
                         Text(
                             text = "${pendingTransactions.size} left",
-                            color = CredMint,
+                            color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -133,6 +137,15 @@ fun SwipeTriageScreen(
                     )
                 }
                 val topCategory = ranked.firstOrNull()
+                val similarCount = remember(current.id, pendingTransactions) {
+                    pendingTransactions.count { other ->
+                        other.id != current.id && (
+                            (current.normalizedPayee != null && other.normalizedPayee == current.normalizedPayee) ||
+                                (current.rawPayee != null && other.rawPayee.equals(current.rawPayee, ignoreCase = true))
+                            )
+                    }
+                }
+                var applySimilar by remember(current.id) { mutableStateOf(true) }
                 val offsetX = remember(current.id) { Animatable(0f) }
                 val scope = rememberCoroutineScope()
 
@@ -145,13 +158,13 @@ fun SwipeTriageScreen(
                             .background(
                                 Brush.linearGradient(listOf(Color(0xFF0B1F44), Color(0xFF172554)))
                             )
-                            .pointerInput(current.id) {
+                            .pointerInput(current.id, applySimilar) {
                                 detectHorizontalDragGestures(
                                     onDragEnd = {
                                         scope.launch {
                                             when {
                                                 offsetX.value > 220f && topCategory != null -> {
-                                                    onConfirmCategory(current, topCategory)
+                                                    onConfirmCategory(current, topCategory, applySimilar)
                                                     offsetX.snapTo(0f)
                                                 }
                                                 offsetX.value < -220f -> {
@@ -185,7 +198,7 @@ fun SwipeTriageScreen(
                                 )
                                 Text(
                                     text = dateFmt.format(Date(current.timestampMillis)),
-                                    color = Color(0xFF9CA3AF),
+                                    color = Color(0xFFCBD5E1),
                                     fontSize = 11.sp
                                 )
                             }
@@ -211,18 +224,48 @@ fun SwipeTriageScreen(
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
                                                 if (idx == 0) CredMint
-                                                else Color.White.copy(alpha = 0.12f)
+                                                else Color.White.copy(alpha = 0.14f)
                                             )
-                                            .clickable { onConfirmCategory(current, cat) }
+                                            .clickable { onConfirmCategory(current, cat, applySimilar) }
                                             .padding(horizontal = 12.dp, vertical = 8.dp)
                                     ) {
                                         Text(
                                             text = cat.name,
-                                            color = if (idx == 0) CredObsidianBg else Color.White,
+                                            color = Color.White,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
+                                }
+                            }
+                            if (similarCount > 0) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .clickable { applySimilar = !applySimilar }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (applySimilar) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = Color(0xFF4ADE80),
+                                            modifier = Modifier.padding(end = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = if (applySimilar) {
+                                            "✓ Also tag $similarCount similar pending from this payee"
+                                        } else {
+                                            "Apply to $similarCount similar pending (tap to enable)"
+                                        },
+                                        color = Color(0xFF93C5FD),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
                                 }
                             }
                         }
@@ -232,19 +275,19 @@ fun SwipeTriageScreen(
                         OutlinedButton(
                             onClick = { onMarkSelfTransfer(current) },
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, CredBorder),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("← Self-Transfer", color = Color.White, fontSize = 12.sp)
                         }
                         if (topCategory != null) {
                             Button(
-                                onClick = { onConfirmCategory(current, topCategory) },
+                                onClick = { onConfirmCategory(current, topCategory, applySimilar) },
                                 shape = RoundedCornerShape(999.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = CredMint),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Tag ${topCategory.name} →", color = CredObsidianBg, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text("Tag ${topCategory.name} →", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }
@@ -261,7 +304,7 @@ fun SwipeTriageScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Saved Payees (${rules.size})", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text("Auto-tag silently", color = CredMutedText, fontSize = 12.sp)
+                Text("Auto-tag silently", color = Color(0xFFCBD5E1), fontSize = 12.sp)
             }
         }
 

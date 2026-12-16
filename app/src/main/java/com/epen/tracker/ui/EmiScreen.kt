@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -128,7 +129,7 @@ fun EmiScreen(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text("EMIs & Bills", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("1-day-before alerts • Auto-completes on pay", fontSize = 12.sp, color = CredMutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("1-day-before alerts • Auto-completes on pay", fontSize = 12.sp, color = Color(0xFFCBD5E1), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
                     onClick = { showAddSheet = true },
@@ -714,11 +715,22 @@ private fun AddEmiSheetContent(
             }
         }
 
+        val sheetColors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Color(0xFF0F172A),
+            unfocusedTextColor = Color(0xFF0F172A),
+            focusedBorderColor = CredMint,
+            unfocusedBorderColor = Color(0xFFCBD5E1),
+            focusedLabelColor = CredMint,
+            unfocusedLabelColor = Color(0xFF64748B),
+            cursorColor = CredMint
+        )
+
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
             label = { Text("Name (e.g. Rahul, Bajaj EMI, Rent)") },
             singleLine = true,
+            colors = sheetColors,
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -729,6 +741,7 @@ private fun AddEmiSheetContent(
                 label = { Text("Amount (₹)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
+                colors = sheetColors,
                 modifier = Modifier.weight(1.3f)
             )
             OutlinedTextField(
@@ -737,6 +750,7 @@ private fun AddEmiSheetContent(
                 label = { Text("Due Day (1-31)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
+                colors = sheetColors,
                 modifier = Modifier.weight(0.7f)
             )
         }

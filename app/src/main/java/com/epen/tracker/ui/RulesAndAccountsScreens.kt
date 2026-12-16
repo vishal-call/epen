@@ -101,7 +101,7 @@ fun AccountsAndSetupScreen(
             Text("Settings", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(
                 "Own VPAs, RuPay CC, Permissions & Backup",
-                color = CredMutedText,
+                color = Color(0xFFCBD5E1),
                 fontSize = 12.sp
             )
         }

@@ -3,12 +3,14 @@ package com.epen.tracker
 import com.epen.tracker.capture.ParserRegistry
 import com.epen.tracker.data.db.EmiReminderEntity
 import com.epen.tracker.data.db.EpenDatabase
+import com.epen.tracker.data.db.TimestampAmountRow
 import com.epen.tracker.data.db.TransactionEntity
 import com.epen.tracker.domain.Cadence
 import com.epen.tracker.domain.InstrumentType
 import com.epen.tracker.domain.TransactionType
 import com.epen.tracker.pipeline.ChipRanker
 import com.epen.tracker.pipeline.EmiReminderManager
+import com.epen.tracker.pipeline.InsightsCalculator
 import com.epen.tracker.pipeline.PayeeNormalizer
 import com.epen.tracker.pipeline.RecurringPatternDetector
 import com.epen.tracker.pipeline.SplitReconciliationManager
@@ -262,6 +264,47 @@ class PipelineUnitTest {
         val bhim = registry.parseNotification("in.org.npci.upiapp", "Paid Rs.60 to Metro Rail", null)
         assertEquals(6000L, bhim?.amountPaise)
         assertEquals("Metro Rail", bhim?.rawPayee)
+    }
+
+    @Test
+    fun `insights calculator computes month over month delta and weekday weekend split`() {
+        assertEquals(-25, InsightsCalculator.monthOverMonthDeltaPct(75000L, 100000L))
+        assertEquals(50, InsightsCalculator.monthOverMonthDeltaPct(150000L, 100000L))
+        assertNull(InsightsCalculator.monthOverMonthDeltaPct(50000L, 0L))
+
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 14, 12, 0, 0) // Monday
+        }
+        val monTs = cal.timeInMillis
+        cal.set(2026, java.util.Calendar.DECEMBER, 13, 12, 0, 0) // Sunday
+        val sunTs = cal.timeInMillis
+
+        val split = InsightsCalculator.computeWeekdayWeekend(
+            listOf(
+                TimestampAmountRow(monTs, 30000L),
+                TimestampAmountRow(sunTs, 10000L)
+            )
+        )
+        assertEquals(30000L, split.weekdayPaise)
+        assertEquals(10000L, split.weekendPaise)
+        assertEquals(75, split.weekdayPct)
+        assertEquals(25, split.weekendPct)
+    }
+
+    @Test
+    fun `portable backup packs and unpacks encrypted passphrase and db bytes`() {
+        val sampleDb = ByteArray(2048) { (it % 251).toByte() }
+        val sampleKey = ByteArray(32) { (it * 7 + 3).toByte() }
+        val packed = BackupAndExportManager.packPortableBackup(sampleDb, sampleKey, "my-secret-pass")
+
+        val (unpackedKey, unpackedDb) = BackupAndExportManager.unpackPortableBackup(packed, "my-secret-pass")
+        assertTrue(sampleKey.contentEquals(unpackedKey))
+        assertTrue(sampleDb.contentEquals(unpackedDb))
+
+        val wrongPwFailed = runCatching {
+            BackupAndExportManager.unpackPortableBackup(packed, "wrong-pass")
+        }.isFailure
+        assertTrue(wrongPwFailed)
     }
 
     private inline fun <reified T> throwOnCall(): T =

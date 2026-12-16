@@ -89,6 +89,17 @@ interface TransactionDao {
     @Query("UPDATE transactions SET categoryId = :categoryId, status = :status WHERE id = :txId")
     suspend fun updateCategory(txId: Long, categoryId: String, status: TransactionStatus)
 
+    @Query(
+        """
+        UPDATE transactions
+        SET categoryId = :categoryId, status = 'CONFIRMED'
+        WHERE status = 'NEEDS_REVIEW'
+          AND ((:normalizedPayee IS NOT NULL AND normalizedPayee = :normalizedPayee)
+               OR (:normalizedPayee IS NULL AND :rawPayee IS NOT NULL AND LOWER(COALESCE(rawPayee, '')) = LOWER(:rawPayee)))
+        """
+    )
+    suspend fun confirmSimilarPending(normalizedPayee: String?, rawPayee: String?, categoryId: String)
+
     @Query("UPDATE transactions SET rawPayee = :payee, categoryId = :categoryId, status = :status WHERE id = :txId")
     suspend fun updatePayeeAndCategory(txId: Long, payee: String, categoryId: String, status: TransactionStatus)
 
@@ -139,6 +150,36 @@ interface TransactionDao {
     @Query(
         """
         SELECT COALESCE(SUM(netAmountPaise), 0) FROM transactions
+        WHERE type = 'DEBIT' AND timestampMillis >= :startMillis AND timestampMillis < :endMillis
+        """
+    )
+    fun observeSpendBetween(startMillis: Long, endMillis: Long): Flow<Long>
+
+    @Query(
+        """
+        SELECT COALESCE(NULLIF(TRIM(rawPayee), ''), NULLIF(TRIM(vpa), ''), sourceApp) AS merchantName,
+               COUNT(*) AS txCount,
+               COALESCE(SUM(netAmountPaise), 0) AS totalPaise
+        FROM transactions
+        WHERE type = 'DEBIT' AND timestampMillis >= :sinceMillis
+        GROUP BY COALESCE(NULLIF(TRIM(rawPayee), ''), NULLIF(TRIM(vpa), ''), sourceApp)
+        ORDER BY totalPaise DESC
+        LIMIT :limit
+        """
+    )
+    fun observeTopMerchantsSince(sinceMillis: Long, limit: Int = 5): Flow<List<MerchantSpendRow>>
+
+    @Query(
+        """
+        SELECT timestampMillis, netAmountPaise FROM transactions
+        WHERE type = 'DEBIT' AND timestampMillis >= :sinceMillis
+        """
+    )
+    fun observeDebitAmountsSince(sinceMillis: Long): Flow<List<TimestampAmountRow>>
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(netAmountPaise), 0) FROM transactions
         WHERE type = 'DEBIT'
           AND instrumentType = 'RUPAY_CREDIT_CARD'
           AND timestampMillis >= :sinceMillis
@@ -161,6 +202,17 @@ interface TransactionDao {
 data class CategorySpendRow(
     val categoryId: String,
     val totalPaise: Long
+)
+
+data class MerchantSpendRow(
+    val merchantName: String,
+    val txCount: Int,
+    val totalPaise: Long
+)
+
+data class TimestampAmountRow(
+    val timestampMillis: Long,
+    val netAmountPaise: Long
 )
 
 @Dao

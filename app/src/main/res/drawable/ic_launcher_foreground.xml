@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimal Rounded Wallet Card Silhouette -->
+    <path
+        android:fillColor="#18FFFFFF"
+        android:strokeColor="#60A5FA"
+        android:strokeWidth="2"
+        android:pathData="M29,34 L79,34 A9,9 0 0,1 88,43 L88,67 A9,9 0 0,1 79,76 L29,76 A9,9 0 0,1 20,67 L20,43 A9,9 0 0,1 29,34 Z" />
+    <!-- Crisp Rupee Symbol -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M43,43 H65 V46.8 H58.2 C59.4,48.0 60.2,49.5 60.4,51.2 H65 V54.8 H60.2 C59.6,58.6 56.5,61.2 52.0,61.6 L61.5,70 H56.0 L46.2,61.0 V57.8 H51.2 C54.1,57.8 55.8,56.5 56.2,54.8 H43 V51.2 H56.1 C55.6,49.3 53.9,47.0 51.0,46.8 H43 V43 Z" />
+</vector>

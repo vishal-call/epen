@@ -42,17 +42,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -66,10 +77,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
@@ -93,6 +110,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,8 +127,10 @@ import com.epen.tracker.capture.UpiNotificationListener
 import com.epen.tracker.data.db.CategoryEntity
 import com.epen.tracker.data.db.CategorySpendRow
 import com.epen.tracker.data.db.EmiReminderEntity
+import com.epen.tracker.data.db.MerchantSpendRow
 import com.epen.tracker.data.db.PayeeRuleEntity
 import com.epen.tracker.data.db.SplitSuggestionRow
+import com.epen.tracker.data.db.TimestampAmountRow
 import com.epen.tracker.data.db.TransactionEntity
 import com.epen.tracker.data.db.UserAccountEntity
 import com.epen.tracker.domain.InstrumentType
@@ -118,14 +139,18 @@ import com.epen.tracker.domain.TransactionSignal
 import com.epen.tracker.domain.TransactionStatus
 import com.epen.tracker.domain.TransactionType
 import com.epen.tracker.pipeline.EmiReminderManager
+import com.epen.tracker.pipeline.InsightsCalculator
 import com.epen.tracker.pipeline.PayeeNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToLong
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -157,12 +182,34 @@ class MainActivity : ComponentActivity() {
 private fun EpenRootScreen(container: AppContainer) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val userPrefs = remember { context.getSharedPreferences("epen_user_prefs", Context.MODE_PRIVATE) }
+    var onboardingDone by remember { mutableStateOf(userPrefs.getBoolean("onboarding_done", false)) }
+    var userName by remember { mutableStateOf(userPrefs.getString("user_name", "") ?: "") }
+
+    if (!onboardingDone) {
+        OnboardingLandingScreen(
+            onComplete = { enteredName ->
+                val clean = enteredName.trim()
+                userPrefs.edit()
+                    .putBoolean("onboarding_done", true)
+                    .putString("user_name", clean)
+                    .apply()
+                userName = clean
+                onboardingDone = true
+            }
+        )
+        return
+    }
+
     var selectedTab by remember { mutableIntStateOf(0) }
     var permissionRefreshTick by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var availableApkUrl by remember { mutableStateOf<String?>(null) }
     var isUpdatingApp by remember { mutableStateOf(false) }
+    var showBackupPasswordDialog by remember { mutableStateOf(false) }
+    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val transactions by container.database.transactionDao().observeFiltered(searchQuery, 200)
         .distinctUntilChanged()
@@ -207,7 +254,17 @@ private fun EpenRootScreen(container: AppContainer) {
         }.timeInMillis
     }
 
+    val prevMonthStartMillis = remember(monthStartMillis) {
+        Calendar.getInstance().apply {
+            timeInMillis = monthStartMillis
+            add(Calendar.MONTH, -1)
+        }.timeInMillis
+    }
+
     val monthlySpendPaise by container.database.transactionDao().observeSpendSince(monthStartMillis)
+        .distinctUntilChanged()
+        .collectAsState(initial = 0L)
+    val lastMonthSpendPaise by container.database.transactionDao().observeSpendBetween(prevMonthStartMillis, monthStartMillis)
         .distinctUntilChanged()
         .collectAsState(initial = 0L)
     val todaySpendPaise by container.database.transactionDao().observeSpendSince(todayStartMillis)
@@ -217,6 +274,12 @@ private fun EpenRootScreen(container: AppContainer) {
         .distinctUntilChanged()
         .collectAsState(initial = 0L)
     val categorySpend by container.database.transactionDao().observeCategorySpendSince(monthStartMillis)
+        .distinctUntilChanged()
+        .collectAsState(initial = emptyList())
+    val topMerchants by container.database.transactionDao().observeTopMerchantsSince(monthStartMillis, 5)
+        .distinctUntilChanged()
+        .collectAsState(initial = emptyList())
+    val debitTimelineRows by container.database.transactionDao().observeDebitAmountsSince(monthStartMillis)
         .distinctUntilChanged()
         .collectAsState(initial = emptyList())
 
@@ -229,17 +292,21 @@ private fun EpenRootScreen(container: AppContainer) {
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val res = container.backupAndExportManager.restoreEncryptedDbFromUri(uri)
-                if (res.isSuccess) {
-                    android.widget.Toast.makeText(context, "Backup restored! Reloading Epen...", android.widget.Toast.LENGTH_SHORT).show()
-                    val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                    if (launchIntent != null) {
-                        context.startActivity(Intent.makeRestartActivityTask(launchIntent.component))
-                        Runtime.getRuntime().exit(0)
-                    }
+                if (container.backupAndExportManager.isPortableBackup(uri)) {
+                    pendingRestoreUri = uri
                 } else {
-                    val msg = "Restore failed: ${res.exceptionOrNull()?.message ?: "Invalid file"}"
-                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                    val res = container.backupAndExportManager.restoreEncryptedDbFromUri(uri)
+                    if (res.isSuccess) {
+                        android.widget.Toast.makeText(context, "Backup restored! Reloading Epen...", android.widget.Toast.LENGTH_SHORT).show()
+                        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                        if (launchIntent != null) {
+                            context.startActivity(Intent.makeRestartActivityTask(launchIntent.component))
+                            Runtime.getRuntime().exit(0)
+                        }
+                    } else {
+                        val msg = "Restore failed: ${res.exceptionOrNull()?.message ?: "Invalid file"}"
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
@@ -277,8 +344,10 @@ private fun EpenRootScreen(container: AppContainer) {
             when (tab) {
                 0 -> HomeScreen(
                 inr = inr,
+                userName = userName,
                 todaySpendPaise = todaySpendPaise,
                 monthlySpendPaise = monthlySpendPaise,
+                lastMonthSpendPaise = lastMonthSpendPaise,
                 ruPayCcSpendPaise = ruPayCcSpendPaise,
                 latestBalancePaise = latestBalance,
                 transactions = transactions,
@@ -286,6 +355,8 @@ private fun EpenRootScreen(container: AppContainer) {
                 onSearchQueryChange = { searchQuery = it },
                 categories = categories,
                 categorySpend = categorySpend,
+                topMerchants = topMerchants,
+                debitTimelineRows = debitTimelineRows,
                 splitSuggestions = splitSuggestions,
                 dueEmisSoon = dueEmisSoon,
                 totalEmisRemainingPaise = emis.filter {
@@ -348,8 +419,41 @@ private fun EpenRootScreen(container: AppContainer) {
                             }
                         }
                         container.database.transactionDao().deleteById(tx.id)
+                        val result = snackbarHostState.showSnackbar(
+                            message = "Deleted ${tx.rawPayee ?: tx.vpa ?: tx.sourceApp}",
+                            actionLabel = "UNDO",
+                            duration = SnackbarDuration.Short
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            container.database.transactionDao().insert(tx)
+                            for (link in confirmedSplits) {
+                                val parent = container.database.transactionDao().getById(link.parentDebitId)
+                                if (parent != null) {
+                                    val reApplied = (parent.netAmountPaise - link.linkedAmountPaise).coerceAtLeast(0L)
+                                    container.database.transactionDao().updateNetAmount(parent.id, reApplied)
+                                }
+                            }
+                        }
                     }
                 },
+                onAddCashExpense = { amountPaise, categoryId, note ->
+                    scope.launch {
+                        container.database.transactionDao().insert(
+                            TransactionEntity(
+                                amountPaise = amountPaise,
+                                netAmountPaise = amountPaise,
+                                type = TransactionType.DEBIT,
+                                sourceApp = "Cash",
+                                instrumentType = InstrumentType.UNKNOWN,
+                                rawPayee = note.ifBlank { "Cash Expense" },
+                                categoryId = categoryId,
+                                timestampMillis = System.currentTimeMillis(),
+                                status = TransactionStatus.CONFIRMED
+                            )
+                        )
+                    }
+                },
+                showSimulateAction = BuildConfig.DEBUG,
                 onSimulatePayment = {
                     val now = System.currentTimeMillis()
                     val ref = (100000000000L + (now % 899999999999L)).toString()
@@ -391,13 +495,20 @@ private fun EpenRootScreen(container: AppContainer) {
                 categories = categories,
                 rules = rules,
                 inr = inr,
-                onConfirmCategory = { tx, category ->
+                onConfirmCategory = { tx, category, applyToSimilar ->
                     scope.launch {
                         container.database.transactionDao().updateCategory(
                             txId = tx.id,
                             categoryId = category.id,
                             status = TransactionStatus.CONFIRMED
                         )
+                        if (applyToSimilar) {
+                            container.database.transactionDao().confirmSimilarPending(
+                                normalizedPayee = tx.normalizedPayee,
+                                rawPayee = tx.rawPayee,
+                                categoryId = category.id
+                            )
+                        }
                         val key = tx.normalizedPayee ?: PayeeNormalizer.stableKey(tx.rawPayee, tx.vpa)
                         if (key != null) {
                             container.database.payeeRuleDao().upsert(
@@ -551,14 +662,7 @@ private fun EpenRootScreen(container: AppContainer) {
                     }
                 },
                 onBackupEncryptedDb = {
-                    scope.launch {
-                        val uri = container.backupAndExportManager.exportEncryptedDbToUri()
-                        container.backupAndExportManager.launchShareIntent(
-                            uri,
-                            "application/octet-stream",
-                            "Save Encrypted Epen Backup"
-                        )
-                    }
+                    showBackupPasswordDialog = true
                 },
                 onRestoreEncryptedDb = {
                     restoreDbLauncher.launch(arrayOf("*/*"))
@@ -615,6 +719,14 @@ private fun EpenRootScreen(container: AppContainer) {
             }
         }
 
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 84.dp, start = 16.dp, end = 16.dp)
+        )
+
         // Floating Glassy Pill Bottom Navigation Dock
         FloatingPillNav(
             selectedTab = selectedTab,
@@ -625,6 +737,114 @@ private fun EpenRootScreen(container: AppContainer) {
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(bottom = 14.dp)
+        )
+    }
+
+    if (showBackupPasswordDialog) {
+        var password by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showBackupPasswordDialog = false },
+            containerColor = Color.White,
+            title = { Text("Portable Encrypted Backup", color = Color(0xFF0F172A), fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Set a recovery password to restore this backup on any phone (or leave blank for this phone only).",
+                        color = Color(0xFF475569),
+                        fontSize = 13.sp
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Recovery Password (optional)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = lightSheetFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val pw = password.trim().ifBlank { null }
+                        showBackupPasswordDialog = false
+                        scope.launch {
+                            val uri = container.backupAndExportManager.exportEncryptedDbToUri(pw)
+                            container.backupAndExportManager.launchShareIntent(
+                                uri,
+                                "application/octet-stream",
+                                "Save Encrypted Epen Backup"
+                            )
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CredMint)
+                ) {
+                    Text("Export Backup", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBackupPasswordDialog = false }) {
+                    Text("Cancel", color = Color(0xFF64748B))
+                }
+            }
+        )
+    }
+
+    pendingRestoreUri?.let { uri ->
+        var restorePassword by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { pendingRestoreUri = null },
+            containerColor = Color.White,
+            title = { Text("Enter Recovery Password", color = Color(0xFF0F172A), fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "This backup is protected with a recovery password.",
+                        color = Color(0xFF475569),
+                        fontSize = 13.sp
+                    )
+                    OutlinedTextField(
+                        value = restorePassword,
+                        onValueChange = { restorePassword = it },
+                        label = { Text("Recovery Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = lightSheetFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val pw = restorePassword
+                        pendingRestoreUri = null
+                        scope.launch {
+                            val res = container.backupAndExportManager.restoreEncryptedDbFromUri(uri, pw)
+                            if (res.isSuccess) {
+                                android.widget.Toast.makeText(context, "Backup restored! Reloading Epen...", android.widget.Toast.LENGTH_SHORT).show()
+                                val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                                if (launchIntent != null) {
+                                    context.startActivity(Intent.makeRestartActivityTask(launchIntent.component))
+                                    Runtime.getRuntime().exit(0)
+                                }
+                            } else {
+                                val msg = "Restore failed: ${res.exceptionOrNull()?.message ?: "Invalid file"}"
+                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CredMint)
+                ) {
+                    Text("Restore", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreUri = null }) {
+                    Text("Cancel", color = Color(0xFF64748B))
+                }
+            }
         )
     }
 }
@@ -685,7 +905,7 @@ private fun PillNavItem(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (selected) CredObsidianBg else CredMutedText,
+                tint = if (selected) Color.White else CredMutedText,
                 modifier = Modifier.size(21.dp)
             )
         }
@@ -696,8 +916,10 @@ private fun PillNavItem(
 @Composable
 private fun HomeScreen(
     inr: NumberFormat,
+    userName: String,
     todaySpendPaise: Long,
     monthlySpendPaise: Long,
+    lastMonthSpendPaise: Long,
     ruPayCcSpendPaise: Long,
     latestBalancePaise: Long?,
     transactions: List<TransactionEntity>,
@@ -705,6 +927,8 @@ private fun HomeScreen(
     onSearchQueryChange: (String) -> Unit,
     categories: List<CategoryEntity>,
     categorySpend: List<CategorySpendRow>,
+    topMerchants: List<MerchantSpendRow>,
+    debitTimelineRows: List<TimestampAmountRow>,
     splitSuggestions: List<SplitSuggestionRow>,
     dueEmisSoon: List<EmiReminderEntity>,
     totalEmisRemainingPaise: Long,
@@ -719,11 +943,15 @@ private fun HomeScreen(
     onEditTransaction: (TransactionEntity, String, String) -> Unit,
     onMarkSelfTransfer: (TransactionEntity) -> Unit,
     onDeleteTransaction: (TransactionEntity) -> Unit,
+    onAddCashExpense: (amountPaise: Long, categoryId: String, note: String) -> Unit,
+    showSimulateAction: Boolean,
     onSimulatePayment: () -> Unit
 ) {
     var showBalance by remember { mutableStateOf(false) }
     var showAllCategories by remember { mutableStateOf(false) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var showInsightsSheet by remember { mutableStateOf(false) }
+    var showCashSheet by remember { mutableStateOf(false) }
     var dismissedAlerts by remember { mutableStateOf(false) }
     var activeCategoryFilter by remember { mutableStateOf<String?>(null) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
@@ -763,8 +991,8 @@ private fun HomeScreen(
                 ) {
                     Column {
                         Text(
-                            text = "EPEN • OFFLINE UPI",
-                            color = CredMutedText,
+                            text = if (userName.isNotBlank()) "WELCOME, ${userName.uppercase()}" else "EPEN • OFFLINE UPI",
+                            color = Color(0xFF93C5FD),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.8.sp
@@ -779,7 +1007,7 @@ private fun HomeScreen(
                         )
                         Text(
                             text = "SPENDS",
-                            color = CredMutedText,
+                            color = Color(0xFFCBD5E1),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Medium,
                             letterSpacing = (-0.4).sp,
@@ -827,8 +1055,17 @@ private fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .background(Color.White)
-                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color(0xFF0C0F18).copy(alpha = 0.88f),
+                                    Color(0xFF04060B).copy(alpha = 0.94f),
+                                    Color(0xFF010204).copy(alpha = 0.97f)
+                                )
+                            )
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(22.dp))
+                        .clickable { showInsightsSheet = true }
                         .padding(18.dp)
                 ) {
                     val creditsPaise = remember(transactions) {
@@ -842,7 +1079,7 @@ private fun HomeScreen(
                         ) {
                             Text(
                                 text = "MONTHLY SPEND",
-                                color = Color(0xFF64748B),
+                                color = Color.White.copy(alpha = 0.68f),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.sp
@@ -852,16 +1089,17 @@ private fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Surface(
-                                    color = Color(0xFFF1F5F9),
-                                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                                    shape = RoundedCornerShape(8.dp)
+                                    color = Color(0xFF2563EB).copy(alpha = 0.25f),
+                                    border = BorderStroke(1.dp, Color(0xFF60A5FA).copy(alpha = 0.45f)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.clickable { showInsightsSheet = true }
                                 ) {
                                     Text(
-                                        text = "THIS MONTH",
-                                        color = Color(0xFF0F172A),
-                                        fontSize = 10.sp,
+                                        text = "Insights ›",
+                                        color = Color(0xFF93C5FD),
+                                        fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                     )
                                 }
                                 IconButton(
@@ -869,12 +1107,12 @@ private fun HomeScreen(
                                     modifier = Modifier
                                         .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFFF1F5F9))
+                                        .background(Color.White.copy(alpha = 0.12f))
                                 ) {
                                     Icon(
                                         imageVector = if (showBalance) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                         contentDescription = "Toggle balance",
-                                        tint = Color(0xFF0F172A),
+                                        tint = Color.White,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -883,7 +1121,7 @@ private fun HomeScreen(
 
                         Text(
                             text = inr.format(monthlySpendPaise / 100.0),
-                            color = Color(0xFF0F172A),
+                            color = Color.White,
                             fontSize = 31.sp,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = (-0.6).sp
@@ -894,7 +1132,7 @@ private fun HomeScreen(
                             } else {
                                 "Bank Balance: ••••••"
                             },
-                            color = Color(0xFF64748B),
+                            color = Color.White.copy(alpha = 0.68f),
                             fontSize = 11.sp
                         )
 
@@ -902,7 +1140,7 @@ private fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(1.dp)
-                                .background(Color.White.copy(alpha = 0.18f))
+                                .background(Color.White.copy(alpha = 0.14f))
                         )
 
                         Row(
@@ -926,8 +1164,8 @@ private fun HomeScreen(
             val lowBal = latestBalancePaise != null && latestBalancePaise < topDue.amountPaise
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9)),
-                    border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0B0E17).copy(alpha = 0.92f)),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -944,17 +1182,17 @@ private fun HomeScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "⏰ $dueText: ${topDue.name}",
-                                color = Color(0xFF0F172A),
+                                color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 13.sp
                             )
                             Text(
                                 text = "${inr.format(topDue.amountPaise / 100.0)}${if (lowBal) " • ⚠️ Low balance" else ""}",
-                                color = Color(0xFF475569),
+                                color = Color(0xFF93C5FD),
                                 fontSize = 11.sp
                             )
                         }
-                        Text("View →", color = Color(0xFF1E293B), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("View →", color = Color(0xFF60A5FA), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
@@ -1020,8 +1258,11 @@ private fun HomeScreen(
             }
         }
 
-        // 2-Column Categories Grid (Tap to filter)
+        // Top 3 Categories Row (3-card row matching reference, expandable with More)
         item {
+            val sortedCats = remember(categories, spendByCat) {
+                categories.sortedByDescending { spendByCat[it.id] ?: 0L }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1035,9 +1276,9 @@ private fun HomeScreen(
                 ) {
                     Text("Categories", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (categories.size > 4) {
+                        if (sortedCats.size > 3) {
                             Text(
-                                text = if (showAllCategories) "Show Less ▴" else "More (${categories.size - 4}) ▾",
+                                text = if (showAllCategories) "Show Less ▴" else "More (${sortedCats.size - 3}) ▾",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = CredMint,
@@ -1054,10 +1295,10 @@ private fun HomeScreen(
                     }
                 }
 
-                val visibleCats = if (showAllCategories) categories else categories.take(4)
-                visibleCats.chunked(2).forEach { pair ->
+                val visibleCats = if (showAllCategories) sortedCats else sortedCats.take(3)
+                visibleCats.chunked(3).forEach { rowCats ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        pair.forEach { cat ->
+                        rowCats.forEach { cat ->
                             val amt = spendByCat[cat.id] ?: 0L
                             val pct = if (monthlySpendPaise > 0L) ((amt * 100.0) / monthlySpendPaise).toInt() else 0
                             val selected = activeCategoryFilter == cat.id
@@ -1065,10 +1306,15 @@ private fun HomeScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(if (selected) Color(0xFFF8FAFF) else Color.White)
+                                    .background(
+                                        Brush.linearGradient(
+                                            if (selected) listOf(Color(0xFF172554).copy(alpha = 0.92f), Color(0xFF0B0E17).copy(alpha = 0.96f))
+                                            else listOf(Color(0xFF111521).copy(alpha = 0.90f), Color(0xFF06080E).copy(alpha = 0.96f))
+                                        )
+                                    )
                                     .border(
                                         width = if (selected) 1.5.dp else 1.dp,
-                                        color = if (selected) Color(0xFF2563EB) else Color(0xFFE2E8F0),
+                                        color = if (selected) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.16f),
                                         shape = RoundedCornerShape(16.dp)
                                     )
                                     .clickable {
@@ -1076,16 +1322,52 @@ private fun HomeScreen(
                                     }
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(cat.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF64748B), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(inr.format(amt / 100.0), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A))
-                                    Text("$pct% of spend", fontSize = 11.sp, color = if (pct > 40) Color(0xFFDC2626) else Color(0xFF16A34A))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.12f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = categoryIcon(cat.iconKey),
+                                            contentDescription = cat.name,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = cat.name,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = formatCompactInr(amt, inr),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "$pct% spend",
+                                        fontSize = 10.sp,
+                                        color = if (pct > 40) Color(0xFFF87171) else Color(0xFF4ADE80)
+                                    )
                                 }
                             }
                         }
-                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        repeat(3 - rowCats.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
 
@@ -1124,35 +1406,69 @@ private fun HomeScreen(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp
                 )
-                Text(
-                    text = if (activeCategoryFilter != null) "Show All ✕" else "+ Simulate",
-                    color = CredMint,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable {
-                        if (activeCategoryFilter != null) activeCategoryFilter = null
-                        else onSimulatePayment()
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (activeCategoryFilter != null) {
+                        Text(
+                            text = "Show All ✕",
+                            color = Color(0xFF60A5FA),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { activeCategoryFilter = null }
+                        )
+                    } else {
+                        if (showSimulateAction) {
+                            Text(
+                                text = "+ Simulate",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { onSimulatePayment() }
+                            )
+                        }
+                        Surface(
+                            color = Color(0xFF2563EB).copy(alpha = 0.25f),
+                            border = BorderStroke(1.dp, Color(0xFF60A5FA).copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.clickable { showCashSheet = true }
+                        ) {
+                            Text(
+                                text = "+ Cash",
+                                color = Color(0xFF93C5FD),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
-                )
+                }
             }
         }
 
-        // Instant Search Bar
+        // Instant Search Bar (Dark Glass)
         item {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
-                placeholder = { Text("Search payee, category, or amount...", fontSize = 13.sp, color = Color(0xFF64748B)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF64748B), modifier = Modifier.size(18.dp)) },
+                placeholder = { Text("Search payee, category, or amount...", fontSize = 13.sp, color = Color(0xFF94A3B8)) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = Color(0xFF64748B), modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
                         }
                     }
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color(0xFF0B0E17).copy(alpha = 0.92f),
+                    unfocusedContainerColor = Color(0xFF0B0E17).copy(alpha = 0.92f),
+                    focusedBorderColor = Color(0xFF60A5FA),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = Color(0xFF60A5FA)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
@@ -1202,6 +1518,140 @@ private fun HomeScreen(
         }
 
         item { Spacer(modifier = Modifier.height(104.dp)) }
+    }
+
+    if (showInsightsSheet) {
+        val deltaPct = remember(monthlySpendPaise, lastMonthSpendPaise) {
+            InsightsCalculator.monthOverMonthDeltaPct(monthlySpendPaise, lastMonthSpendPaise)
+        }
+        val daySplit = remember(debitTimelineRows) {
+            InsightsCalculator.computeWeekdayWeekend(debitTimelineRows)
+        }
+        val dayOfMonth = remember { Calendar.getInstance().get(Calendar.DAY_OF_MONTH).coerceAtLeast(1) }
+        val dailyAvgPaise = monthlySpendPaise / dayOfMonth
+
+        ModalBottomSheet(onDismissRequest = { showInsightsSheet = false }, containerColor = Color.White) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Spend Insights", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
+                        Text("100% offline • Computed from local DB", fontSize = 11.sp, color = Color(0xFF64748B))
+                    }
+                    if (deltaPct != null) {
+                        val isDown = deltaPct <= 0
+                        Surface(
+                            color = if (isDown) Color(0xFFDCFCE7) else Color(0xFFFEE2E2),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "${if (isDown) "↓" else "↑"} ${kotlin.math.abs(deltaPct)}% vs Last Mo",
+                                color = if (isDown) Color(0xFF166534) else Color(0xFFB91C1C),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Month-over-Month & Daily Avg Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    InsightMetricBox("THIS MONTH", formatCompactInr(monthlySpendPaise, inr), Modifier.weight(1f))
+                    InsightMetricBox("LAST MONTH", formatCompactInr(lastMonthSpendPaise, inr), Modifier.weight(1f))
+                    InsightMetricBox("DAILY AVG", formatCompactInr(dailyAvgPaise, inr), Modifier.weight(1f))
+                }
+
+                // Weekday vs Weekend Burn
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFFF8FAFC))
+                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("WEEKDAY VS WEEKEND", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF64748B), letterSpacing = 0.6.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFFE2E8F0))
+                    ) {
+                        if (daySplit.weekdayPct > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(daySplit.weekdayPct.toFloat())
+                                    .fillMaxSize()
+                                    .background(CredMint)
+                            )
+                        }
+                        if (daySplit.weekendPct > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(daySplit.weekendPct.toFloat())
+                                    .fillMaxSize()
+                                    .background(Color(0xFFF59E0B))
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Mon–Fri: ${formatCompactInr(daySplit.weekdayPaise, inr)} (${daySplit.weekdayPct}%)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A))
+                        Text("Sat–Sun: ${formatCompactInr(daySplit.weekendPaise, inr)} (${daySplit.weekendPct}%)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFB45309))
+                    }
+                }
+
+                // Top 5 Merchants
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("TOP MERCHANTS (THIS MONTH)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF64748B), letterSpacing = 0.6.sp)
+                    if (topMerchants.isEmpty()) {
+                        Text("No debits recorded this month yet.", fontSize = 12.sp, color = Color(0xFF64748B))
+                    } else {
+                        topMerchants.forEachIndexed { idx, m ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFFF8FAFC))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("#${idx + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = CredMint)
+                                    Column {
+                                        Text(m.merchantName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${m.txCount} payment${if (m.txCount == 1) "" else "s"}", fontSize = 11.sp, color = Color(0xFF64748B))
+                                    }
+                                }
+                                Text(inr.format(m.totalPaise / 100.0), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
     }
 
     if (showNotificationsSheet) {
@@ -1328,11 +1778,12 @@ private fun HomeScreen(
                     onValueChange = { newName = it },
                     label = { Text("e.g. Subscriptions, Gym, Gifts") },
                     singleLine = true,
+                    colors = lightSheetFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { showAddCategoryDialog = false }, modifier = Modifier.weight(1f)) {
-                        Text("Cancel")
+                        Text("Cancel", color = Color(0xFF475569))
                     }
                     Button(
                         onClick = {
@@ -1344,6 +1795,78 @@ private fun HomeScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
                         modifier = Modifier.weight(1f)
                     ) { Text("Save", color = Color.White) }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+        }
+    }
+
+    if (showCashSheet) {
+        var cashAmount by remember { mutableStateOf("") }
+        var cashNote by remember { mutableStateOf("") }
+        var selectedCatId by remember { mutableStateOf(categories.firstOrNull()?.id ?: "food") }
+        ModalBottomSheet(onDismissRequest = { showCashSheet = false }, containerColor = Color.White) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Quick Cash Entry", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
+                OutlinedTextField(
+                    value = cashAmount,
+                    onValueChange = { cashAmount = it },
+                    label = { Text("Amount (₹)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    colors = lightSheetFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = cashNote,
+                    onValueChange = { cashNote = it },
+                    label = { Text("Note / Merchant (optional)") },
+                    singleLine = true,
+                    colors = lightSheetFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    categories.forEach { cat ->
+                        val active = selectedCatId == cat.id
+                        Surface(
+                            color = if (active) CredMint else Color(0xFFF1F5F9),
+                            border = BorderStroke(1.dp, if (active) CredMint else Color(0xFFE2E8F0)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.clickable { selectedCatId = cat.id }
+                        ) {
+                            Text(
+                                text = cat.name,
+                                color = if (active) Color.White else Color(0xFF0F172A),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { showCashSheet = false }, modifier = Modifier.weight(1f)) {
+                        Text("Cancel", color = Color(0xFF475569))
+                    }
+                    Button(
+                        onClick = {
+                            val amt = cashAmount.toDoubleOrNull() ?: 0.0
+                            if (amt > 0.0) {
+                                onAddCashExpense((amt * 100.0).roundToLong(), selectedCatId, cashNote.trim())
+                                showCashSheet = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CredMint),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Save Cash", color = Color.White, fontWeight = FontWeight.Bold) }
                 }
                 Spacer(modifier = Modifier.height(14.dp))
             }
@@ -1370,6 +1893,7 @@ private fun HomeScreen(
                     onValueChange = { editedPayee = it },
                     label = { Text("Payee Name") },
                     singleLine = true,
+                    colors = lightSheetFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 FlowRow(
@@ -1404,7 +1928,7 @@ private fun HomeScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Mark as Self-Transfer")
+                    Text("Mark as Self-Transfer", color = Color(0xFF0F172A))
                 }
                 Spacer(modifier = Modifier.height(14.dp))
             }
@@ -1447,7 +1971,9 @@ private fun TransactionRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val timeText = remember(tx.timestampMillis) { formatRelativeTime(tx.timestampMillis) }
                 val meta = buildList {
+                    add(timeText)
                     add(tx.sourceApp)
                     tx.bankAccountLast4?.let { add("XX$it") }
                     if (tx.instrumentType == InstrumentType.RUPAY_CREDIT_CARD) add("RuPay CC")
@@ -1523,13 +2049,13 @@ private fun HeroMetricCol(label: String, value: String, barColor: Color, modifie
         Column {
             Text(
                 text = label,
-                color = Color(0xFF64748B),
+                color = Color.White.copy(alpha = 0.65f),
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
                 text = value,
-                color = Color(0xFF0F172A),
+                color = Color.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -1537,6 +2063,57 @@ private fun HeroMetricCol(label: String, value: String, barColor: Color, modifie
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+@Composable
+private fun InsightMetricBox(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFFF8FAFC))
+            .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(label, color = Color(0xFF64748B), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+        Text(value, color = Color(0xFF0F172A), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun categoryIcon(iconKey: String): ImageVector = when (iconKey) {
+    "restaurant" -> Icons.Default.Restaurant
+    "shopping_cart" -> Icons.Default.ShoppingCart
+    "directions_car" -> Icons.Default.DirectionsCar
+    "shopping_bag" -> Icons.Default.ShoppingBag
+    "receipt_long" -> Icons.AutoMirrored.Filled.ReceiptLong
+    "medical_services" -> Icons.Default.MedicalServices
+    "movie" -> Icons.Default.Movie
+    "star" -> Icons.Default.Star
+    else -> Icons.Default.Category
+}
+
+@Composable
+private fun lightSheetFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Color(0xFF0F172A),
+    unfocusedTextColor = Color(0xFF0F172A),
+    focusedBorderColor = CredMint,
+    unfocusedBorderColor = Color(0xFFCBD5E1),
+    focusedLabelColor = CredMint,
+    unfocusedLabelColor = Color(0xFF64748B),
+    cursorColor = CredMint
+)
+
+private fun formatRelativeTime(timestampMillis: Long): String {
+    val txCal = Calendar.getInstance().apply { timeInMillis = timestampMillis }
+    val nowCal = Calendar.getInstance()
+    val timeFmt = SimpleDateFormat("h:mm a", Locale.getDefault())
+    val sameYear = txCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR)
+    val dayDiff = nowCal.get(Calendar.DAY_OF_YEAR) - txCal.get(Calendar.DAY_OF_YEAR)
+    return when {
+        sameYear && dayDiff == 0 -> "Today, ${timeFmt.format(Date(timestampMillis))}"
+        sameYear && dayDiff == 1 -> "Yesterday"
+        else -> SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(timestampMillis))
     }
 }
 

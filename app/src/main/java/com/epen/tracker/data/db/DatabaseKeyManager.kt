@@ -39,6 +39,13 @@ object DatabaseKeyManager {
         }
 
         val rawPassphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        storePassphrase(context, rawPassphrase)
+        return rawPassphrase
+    }
+
+    fun storePassphrase(context: Context, rawPassphrase: ByteArray) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val masterKey = getOrCreateMasterKey()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, masterKey)
         val encrypted = cipher.doFinal(rawPassphrase)
@@ -47,8 +54,6 @@ object DatabaseKeyManager {
             .putString(PREF_CIPHER_TEXT, Base64.encodeToString(encrypted, Base64.NO_WRAP))
             .putString(PREF_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             .apply()
-
-        return rawPassphrase
     }
 
     private fun getOrCreateMasterKey(): SecretKey {

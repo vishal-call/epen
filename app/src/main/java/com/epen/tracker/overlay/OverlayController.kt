@@ -12,9 +12,11 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import java.lang.ref.WeakReference
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
@@ -85,18 +87,40 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+object AccessibilityOverlayBridge {
+    @Volatile
+    private var serviceRef: WeakReference<Context>? = null
+
+    fun register(serviceContext: Context) {
+        serviceRef = WeakReference(serviceContext)
+    }
+
+    fun unregister(serviceContext: Context) {
+        if (serviceRef?.get() === serviceContext) {
+            serviceRef = null
+        }
+    }
+
+    fun getServiceContext(): Context? = serviceRef?.get()
+}
+
 class OverlayController(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val appWindowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var currentView: View? = null
+    private var currentWindowManager: WindowManager? = null
     private var currentParams: WindowManager.LayoutParams? = null
     private var currentLifecycleOwner: OverlayLifecycleOwner? = null
     private var autoDismissJob: Job? = null
 
     companion object {
-        private const val AUTO_DISMISS_MS = 8000L
+        private const val AUTO_DISMISS_MS = 12_000L
+    }
+
+    fun dismiss() {
+        mainHandler.post { dismissInternal() }
     }
 
     fun show(
@@ -104,14 +128,33 @@ class OverlayController(private val context: Context) {
         onSelectCategory: suspend (txId: Long, categoryId: String, normalizedKey: String?, displayPayee: String) -> Unit,
         onCreateCategoryAndTag: suspend (txId: Long, categoryName: String, normalizedKey: String?, displayPayee: String) -> Unit
     ) {
-        if (!Settings.canDrawOverlays(context)) {
-            Log.w("EpenOverlay", "Overlay skipped: canDrawOverlays=false")
+        // Always post a high-priority quick-tag heads-up notification so 1-tap tagging works even if
+        // PhonePe / GPay / OEM Payment Protection hides floating overlay windows.
+        QuickTagNotifier.showQuickTag(context, request)
+
+        val accContext = AccessibilityOverlayBridge.getServiceContext()
+        val canDrawAppOverlay = Settings.canDrawOverlays(context)
+        if (accContext == null && !canDrawAppOverlay) {
+            Log.w("EpenOverlay", "Overlay skipped: no accessibility or overlay permission; notification posted")
             return
         }
 
         mainHandler.post {
             runCatching {
                 dismissInternal()
+
+                val useAccessibilityOverlay = accContext != null
+                val hostContext = accContext ?: context
+                val targetWm = if (accContext != null) {
+                    (accContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) ?: appWindowManager
+                } else {
+                    appWindowManager
+                }
+                val windowType = if (useAccessibilityOverlay) {
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                } else {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                }
 
                 val lifecycleOwner = OverlayLifecycleOwner()
                 lifecycleOwner.performRestore()
@@ -120,17 +163,19 @@ class OverlayController(private val context: Context) {
                 lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
                 val params = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    windowType,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT
                 ).apply {
                     gravity = Gravity.BOTTOM or Gravity.END
                 }
 
-                val composeView = ComposeView(context).apply {
+                val composeView = ComposeView(hostContext).apply {
                     setViewTreeLifecycleOwner(lifecycleOwner)
                     setViewTreeSavedStateRegistryOwner(lifecycleOwner)
                     setContent {
@@ -150,7 +195,7 @@ class OverlayController(private val context: Context) {
                             },
                             onOpenNewCategory = {
                                 autoDismissJob?.cancel()
-                                setOverlayFocusable(true)
+                                expandOverlayForDialog()
                             },
                             onSaveNewCategory = { name ->
                                 triggerHaptic()
@@ -169,7 +214,15 @@ class OverlayController(private val context: Context) {
                     }
                 }
 
-                val hostContainer = object : FrameLayout(context) {
+                val hostContainer = object : FrameLayout(hostContext) {
+                    override fun onTouchEvent(event: MotionEvent): Boolean {
+                        if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                            dismissInternal()
+                            return true
+                        }
+                        return super.onTouchEvent(event)
+                    }
+
                     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                         if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
                             dismissInternal()
@@ -183,7 +236,24 @@ class OverlayController(private val context: Context) {
                     addView(composeView)
                 }
 
-                windowManager.addView(hostContainer, params)
+                val added = runCatching {
+                    targetWm.addView(hostContainer, params)
+                    currentWindowManager = targetWm
+                }.recoverCatching { accErr ->
+                    if (useAccessibilityOverlay && canDrawAppOverlay) {
+                        Log.w("EpenOverlay", "Accessibility overlay failed, falling back to TYPE_APPLICATION_OVERLAY", accErr)
+                        params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                        appWindowManager.addView(hostContainer, params)
+                        currentWindowManager = appWindowManager
+                    } else {
+                        throw accErr
+                    }
+                }
+
+                if (added.isFailure) {
+                    throw added.exceptionOrNull()!!
+                }
+
                 currentView = hostContainer
                 currentParams = params
                 currentLifecycleOwner = lifecycleOwner
@@ -198,22 +268,21 @@ class OverlayController(private val context: Context) {
         }
     }
 
-    private fun setOverlayFocusable(focusable: Boolean) {
+    private fun expandOverlayForDialog() {
         val view = currentView ?: return
         val params = currentParams ?: return
-        params.flags = if (focusable) {
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        } else {
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        }
-        runCatching { windowManager.updateViewLayout(view, params) }
+        val wm = currentWindowManager ?: appWindowManager
+        params.width = WindowManager.LayoutParams.MATCH_PARENT
+        params.height = WindowManager.LayoutParams.MATCH_PARENT
+        params.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        runCatching { wm.updateViewLayout(view, params) }
     }
 
     private fun dismissInternal() {
         autoDismissJob?.cancel()
         autoDismissJob = null
         currentView?.let { view ->
-            runCatching { windowManager.removeView(view) }
+            runCatching { (currentWindowManager ?: appWindowManager).removeView(view) }
         }
         currentLifecycleOwner?.apply {
             handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
@@ -221,6 +290,7 @@ class OverlayController(private val context: Context) {
             handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         }
         currentView = null
+        currentWindowManager = null
         currentParams = null
         currentLifecycleOwner = null
     }
@@ -261,7 +331,7 @@ private fun SemicircleOverlayContent(
     onSaveNewCategory: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var secondsLeft by remember { mutableIntStateOf(8) }
+    var secondsLeft by remember { mutableIntStateOf(12) }
     var showNewDialog by remember { mutableStateOf(false) }
     var newCategoryName by remember { mutableStateOf("") }
     val inrFormat = remember { NumberFormat.getCurrencyInstance(Locale("en", "IN")) }
@@ -271,7 +341,7 @@ private fun SemicircleOverlayContent(
 
     LaunchedEffect(request.transactionId, showNewDialog) {
         if (showNewDialog) return@LaunchedEffect
-        for (s in 8 downTo 1) {
+        for (s in 12 downTo 1) {
             secondsLeft = s
             delay(1000L)
         }
@@ -290,24 +360,20 @@ private fun SemicircleOverlayContent(
         )
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            )
-    ) {
-        if (showNewDialog) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x88061433))
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
+    if (showNewDialog) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .background(Color(0x88061433))
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = Color(0xFF0F172A),
                     modifier = Modifier
@@ -357,16 +423,15 @@ private fun SemicircleOverlayContent(
                         }
                     }
                 }
-            }
-        } else {
-            AnimatedVisibility(
-                visible = true,
-                enter = fadeIn() + slideInHorizontally(initialOffsetX = { it / 2 }),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(bottom = 96.dp)
-            ) {
+        }
+    } else {
+        AnimatedVisibility(
+            visible = true,
+            enter = fadeIn() + slideInHorizontally(initialOffsetX = { it / 2 }),
+            modifier = Modifier
+                .navigationBarsPadding()
+                .padding(bottom = 96.dp)
+        ) {
                 Box(
                     modifier = Modifier
                         .width(240.dp)
@@ -496,5 +561,4 @@ private fun SemicircleOverlayContent(
                 }
             }
         }
-    }
 }

@@ -392,6 +392,40 @@ class PipelineUnitTest {
         )
     }
 
+    @Test
+    fun `quick tag notification spec renders top 3 category actions and stable ids`() {
+        val signal = com.epen.tracker.domain.TransactionSignal(
+            channel = SignalChannel.UPI_NOTIFICATION,
+            sourceApp = "PhonePe",
+            amountPaise = 24900L,
+            type = TransactionType.DEBIT,
+            rawPayee = "Swiggy"
+        )
+        val categories = listOf(
+            com.epen.tracker.data.db.CategoryEntity("food", "Food & Dining", "restaurant", 0xFFEA580C),
+            com.epen.tracker.data.db.CategoryEntity("groceries", "Groceries", "shopping_cart", 0xFF16A34A),
+            com.epen.tracker.data.db.CategoryEntity("travel", "Travel", "directions_car", 0xFF2563EB),
+            com.epen.tracker.data.db.CategoryEntity("shopping", "Shopping", "shopping_bag", 0xFF9333EA)
+        )
+        val spec = com.epen.tracker.overlay.QuickTagNotifier.buildSpec(
+            com.epen.tracker.pipeline.OverlayRequest(
+                transactionId = 42L,
+                signal = signal,
+                normalizedKey = "swiggy",
+                displayPayee = "Swiggy",
+                rankedCategories = categories
+            )
+        )
+        assertTrue(spec.title.contains("Swiggy"))
+        assertTrue(spec.text.contains("PhonePe"))
+        assertEquals(3, spec.actions.size)
+        assertEquals(listOf("Food", "Groceries", "Travel"), spec.actions.map { it.label })
+        assertEquals(
+            com.epen.tracker.overlay.QuickTagNotifier.notificationIdFor(42L),
+            com.epen.tracker.overlay.QuickTagNotifier.notificationIdFor(42L)
+        )
+    }
+
     private inline fun <reified T> throwOnCall(): T =
         java.lang.reflect.Proxy.newProxyInstance(
             T::class.java.classLoader,

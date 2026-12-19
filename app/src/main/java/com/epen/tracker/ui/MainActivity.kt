@@ -647,6 +647,14 @@ private fun EpenRootScreen(container: AppContainer) {
                         )
                     }
                 },
+                onOpenAppInfo = {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                    )
+                },
                 onAddAccount = { label, bank, last4, vpa, instrument ->
                     scope.launch {
                         container.database.userAccountDao().upsert(

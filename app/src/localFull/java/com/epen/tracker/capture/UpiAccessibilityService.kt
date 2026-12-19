@@ -1,6 +1,7 @@
 package com.epen.tracker.capture
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -9,6 +10,7 @@ import com.epen.tracker.EpenApp
 import com.epen.tracker.domain.SignalChannel
 import com.epen.tracker.domain.TransactionSignal
 import com.epen.tracker.domain.TransactionType
+import com.epen.tracker.overlay.AccessibilityOverlayBridge
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -19,6 +21,21 @@ import java.util.concurrent.ConcurrentHashMap
 class UpiAccessibilityService : AccessibilityService() {
 
     private val recentSignatures = ConcurrentHashMap<String, Long>()
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        AccessibilityOverlayBridge.register(this)
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        AccessibilityOverlayBridge.unregister(this)
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        AccessibilityOverlayBridge.unregister(this)
+        super.onDestroy()
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return

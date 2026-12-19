@@ -1,5 +1,6 @@
 package com.epen.tracker.ui
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,14 +30,17 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +73,7 @@ fun AccountsAndSetupScreen(
     onRequestSms: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onRequestBattery: () -> Unit,
+    onOpenAppInfo: () -> Unit,
     onAddAccount: (label: String, bank: String, last4: String?, vpa: String?, instrument: InstrumentType) -> Unit,
     onDeleteAccount: (Long) -> Unit,
     onExportCsv: () -> Unit,
@@ -92,6 +97,60 @@ fun AccountsAndSetupScreen(
     var isRuPayCc by remember { mutableStateOf(false) }
     var regexUrl by remember { mutableStateOf("") }
     var updateSource by remember(initialUpdateSource) { mutableStateOf(initialUpdateSource) }
+    var restrictedDialogTarget by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    restrictedDialogTarget?.let { (permTitle, openPermSettings) ->
+        AlertDialog(
+            onDismissRequest = { restrictedDialogTarget = null },
+            containerColor = Color.White,
+            titleContentColor = Color(0xFF0F172A),
+            textContentColor = Color(0xFF334155),
+            title = {
+                Text("Unlock $permTitle", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Android 13+ blocks sideloaded apps from sensitive toggles until you approve them once in App Info.",
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    Text(
+                        "1. Tap \"Open Settings\" and try turning on the switch once (if it says Restricted setting).\n" +
+                            "2. Tap \"Open App Info (⋮)\" -> tap ⋮ (top-right) -> \"Allow restricted settings\", then enable it.",
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = Color(0xFF0F172A)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            restrictedDialogTarget = null
+                            onOpenAppInfo()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open App Info (⋮ -> Allow restricted settings)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        restrictedDialogTarget = null
+                        openPermSettings()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CredMint)
+                ) {
+                    Text("Open Settings", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { restrictedDialogTarget = null }) {
+                    Text("Close", color = Color(0xFF64748B))
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = modifier
@@ -252,7 +311,13 @@ fun AccountsAndSetupScreen(
                         title = "Notification Access",
                         subtitle = "Capture PhonePe, GPay & Paytm",
                         granted = hasNotificationAccess,
-                        onClick = onRequestNotification
+                        onClick = {
+                            if (smsCaptureEnabled && !hasNotificationAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                restrictedDialogTarget = "Notification Access" to onRequestNotification
+                            } else {
+                                onRequestNotification()
+                            }
+                        }
                     )
                     HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(horizontal = 14.dp))
                     SetupChecklistRow(
@@ -277,7 +342,13 @@ fun AccountsAndSetupScreen(
                             title = "Screen Reader Fallback (Optional)",
                             subtitle = "Capture even if notifications & SMS are OFF",
                             granted = hasAccessibilityAccess,
-                            onClick = onRequestAccessibility
+                            onClick = {
+                                if (!hasAccessibilityAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    restrictedDialogTarget = "Screen Reader Fallback" to onRequestAccessibility
+                                } else {
+                                    onRequestAccessibility()
+                                }
+                            }
                         )
                     }
                     HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(horizontal = 14.dp))

@@ -73,6 +73,7 @@ class AppContainer(context: Context) {
                 overlayController.show(
                     request = request,
                     onSelectCategory = { txId, categoryId, normalizedKey, displayPayee ->
+                        com.epen.tracker.overlay.QuickTagNotifier.cancel(context, txId)
                         mergeWindowBuffer.confirmOverlaySelection(
                             transactionId = txId,
                             categoryId = categoryId,
@@ -81,6 +82,7 @@ class AppContainer(context: Context) {
                         )
                     },
                     onCreateCategoryAndTag = { txId, categoryName, normalizedKey, displayPayee ->
+                        com.epen.tracker.overlay.QuickTagNotifier.cancel(context, txId)
                         val catId = categoryName.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_")
                             .ifBlank { "custom_${System.currentTimeMillis()}" }
                         database.categoryDao().upsert(
